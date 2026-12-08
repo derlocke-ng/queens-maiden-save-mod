@@ -11,6 +11,8 @@ Both keys can be changed.
 - **Uses the game's own save code.** The game quietly writes a "suspend save" every two minutes and resumes it
   when you load the slot (crash protection it never mentions). A quicksave is a copy of that save, and loading one
   is the game's own resume.
+- **Light on performance.** Since 1.2.0 the mod hooks none of the game's Blueprint functions, which UE4SS
+  makes expensive for the whole game (see [Troubleshooting](#troubleshooting)).
 - Runs on Windows and on Linux (Steam with Proton, Bottles). The Steam Deck is untested, see
   [Steam Deck](#steam-deck).
 
@@ -160,6 +162,10 @@ Quicksave files stay in your save folder until you delete them, and are harmless
   mod could not read. Restart the game after every change to `config.ini`.
 - **No message on screen.** Every message is also written to `ue4ss/UE4SS.log`, in lines starting with
   `[QDQuickSave]`.
+- **The game runs slower or stutters with mods.** With UE4SS, once any mod hooks one of the game's Blueprint
+  functions, UE4SS does extra work after every Blueprint call in the game, which can lower the frame rate on
+  slower PCs. QDQuickSave 1.2.0 and newer has no such hooks. If it still stutters, try removing other mods
+  one at a time.
 - **It stopped working after a game update.** Install the newest release. If that does not help, please
   [open an issue](https://github.com/derlocke-ng/queens-maiden-save-mod/issues) and attach `ue4ss/UE4SS.log`.
 
@@ -178,6 +184,7 @@ Quicksave files stay in your save folder until you delete them, and are harmless
 - UE4SS **v4.0.0**, the build included in the `-with-UE4SS` zip
 - Linux (Fedora Silverblue) with Steam and Bottles, and Windows 11
 - Steam Deck: not tested
+- 1.2.0 also tested by a player on Windows (smooth where 1.1.1 stuttered)
 - Other mods and other UE4SS versions may work.
 
 ## For developers
@@ -203,6 +210,8 @@ then builds both zips, creates the tag `v1.0.1` and publishes the GitHub Release
   `ue4ss/LICENSE`).
 - Queen's Domain by Freshly Baked Games. This project contains no game files.
 - Thanks to @bahcall (Steam) for the fix for game versions after 1.01.06.
+- Thanks to locked3000 for testing the performance fix
+  ([issue #3](https://github.com/derlocke-ng/queens-maiden-save-mod/issues/3)).
 - Thanks to [jbrsimpson](https://github.com/jbrsimpson/queens-domain-quicksave-mod) for the boss arena fix and
   the GetSaveSlotName fallback for game build 13565.
 - [Steam guide](https://steamcommunity.com/sharedfiles/filedetails/?id=3831364891)

@@ -20,6 +20,7 @@ QDQuickSave adds quicksave and quickload to Queen's Domain. Press F5 to save any
 [*][b]Your normal saves are never touched.[/b] A quicksave is a separate file next to them.
 [*]One quicksave per save slot. It restores your position, health, inventory and progress.
 [*]Both keys can be changed in a small text file.
+[*]Light on performance: since 1.2.0 it no longer slows the game down on slower PCs.
 [*]Runs on Windows and Linux. The Steam Deck is untested.
 [/list]
 
@@ -140,6 +141,9 @@ Boss arenas and some other places block saving while you are in them. Leave the 
 [b]My new hotkey does nothing.[/b]
 Restart the game after changing config.ini. If it still does not work, UE4SS.log has a line starting with "[QDQuickSave] config.ini:" that names the problem.
 
+[b]The game runs slower or stutters with mods.[/b]
+Update to 1.2.0 or newer: older versions used a kind of hook that makes UE4SS slow the whole game down on some PCs. If it still stutters, remove other mods one at a time to find the one that causes it.
+
 [b]It stopped working after a game update.[/b]
 Install the newest version of the mod. If that does not help, leave a comment here with your game version, or open an issue on GitHub and attach UE4SS.log.
 
@@ -152,6 +156,7 @@ Install the newest version of the mod. If that does not help, leave a comment he
 [*]Mod loader: [url=https://github.com/UE4SS-RE/RE-UE4SS]UE4SS[/url] (included in the download)
 [*]Thanks to bahcall for the fix for game versions after 1.01.06
 [*]Thanks to jbrsimpson for the boss arena fix
+[*]Thanks to locked3000 for testing the performance fix
 [/list]
 
 Tested with Queen's Domain 1.01.07 on Windows 11 and on Linux (Steam and Bottles). MIT licence.

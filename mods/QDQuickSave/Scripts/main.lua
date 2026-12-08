@@ -13,6 +13,11 @@
 --   F9 (title screen)  With slot N highlighted in the Play list: copy the quicksave into that slot's suspend files;
 --                      selecting the slot then loads it.
 --
+-- No Blueprint hooks (since 1.2.0): once any mod hooks a Blueprint function, UE4SS runs extra code after every
+-- Blueprint call in the game (LuaMod.cpp script_hook), which costs frame rate on slower PCs. The mod reads the game's
+-- own fields when a key is pressed instead, and uses two cheaper triggers: a hook on the native
+-- PlayerController:ClientRestart (runs once a load has finished) and NotifyOnNewObject for the death screen.
+--
 -- On-screen messages: a CommonTextBlock in the game's DefaultTextStyle in a mod-owned widget above all game screens;
 -- they are also written to ue4ss/UE4SS.log. Never writes World<N>.sav, World<N>_backup.sav, System*, or Challenges*.
 
@@ -204,7 +209,7 @@ end
 local HOTKEYS, hotkeyProblems = loadHotkeys()
 local SAVE_KEY = HOTKEYS.QuickSave.label
 local LOAD_KEY = HOTKEYS.QuickLoad.label
--- Shown on screen once a screen can show it (maintainHooks); always in the log.
+-- Shown on screen after the next load (onLoadFinished); always in the log.
 local configNotice = nil
 for _, problem in ipairs(hotkeyProblems) do log("config.ini: " .. problem) end
 if #hotkeyProblems > 0 then configNotice = "QDQuickSave config.ini - " .. hotkeyProblems[1] end
@@ -478,43 +483,48 @@ end
 ---------------------------------------------------------------- unsupported game states
 
 -- Game screens that do not pause the game, so IsGamePaused alone does not catch them (v8 test: F5 was accepted
--- at a Crystal Monument). The Crystal Monument interaction itself is tracked from FS_PlayerChar_C:OpenSaveMenu to
--- ClosedSaveMenu, which also covers the rest animation before the menu appears.
+-- at a Crystal Monument).
 local NON_PAUSING_MENUS = { "SaveMenu_C", "SaveTeleportUI_C", "ShopMenu_C", "KeyUseMenu_C", "GameplayModalMenu_C",
                             "DialogueScreen_C" }
-local monumentPawnAddr = nil     -- set while that pawn is in a Crystal Monument interaction
-local monumentSince = 0
-local MONUMENT_STALE_S = 20      -- ignore the flag after this long without a save/teleport menu on screen,
-                                 -- in case the game ever skips ClosedSaveMenu
 
-local function onOpenSaveMenu(self)
-    monumentPawnAddr = safe(function() return self:get():GetAddress() end)
-    monumentSince = os.time()
+-- The Crystal Monument interaction, including the rest animation before its menu appears: FS_PlayerChar_C.Resting.
+-- In case the game ever leaves that flag set, it is ignored once it has been set for MONUMENT_STALE_S without a
+-- save or teleport menu on screen (counted from the first key press that saw it).
+local MONUMENT_STALE_S = 20
+local restingSeenAt = nil
+local restingStaleLogged = false
+
+local function atMonument(pawn)
+    if safe(function() return pawn.Resting end) ~= true then
+        restingSeenAt = nil
+        restingStaleLogged = false
+        return false
+    end
+    if anyInViewport("SaveMenu_C") or anyInViewport("SaveTeleportUI_C") then
+        restingSeenAt = os.time()
+        return true
+    end
+    restingSeenAt = restingSeenAt or os.time()
+    if os.time() - restingSeenAt < MONUMENT_STALE_S then return true end
+    if not restingStaleLogged then
+        restingStaleLogged = true
+        log("FS_PlayerChar_C.Resting is still set without a Crystal Monument menu; ignoring it")
+    end
+    return false
 end
 
-local function onClosedSaveMenu(self)
-    monumentPawnAddr = nil
-end
-
--- FS_PlayerChar_C:DeathAnim starts the death animation, seconds before the death screen; the reload spawns a new pawn.
-local dyingPawnAddr = nil
-
-local function onDeathAnim(self)
-    dyingPawnAddr = safe(function() return self:get():GetAddress() end)
-end
-
+-- Dying: FS_PlayerChar_C.IsDead (or no health left), from the death animation until the reload spawns a new pawn.
 local function isDying(pawn)
-    return dyingPawnAddr ~= nil and pawn ~= nil and safe(function() return pawn:GetAddress() end) == dyingPawnAddr
+    if pawn == nil then return false end
+    if safe(function() return pawn.IsDead end) == true then return true end
+    local health = safe(function() return pawn.Health end)
+    return type(health) == "number" and health <= 0
 end
 
 -- Returns a short reason when the player is in a Crystal Monument interaction or a non-pausing menu, else
 -- nil.
 local function busyReason(pawn)
-    if monumentPawnAddr ~= nil and pawn and safe(function() return pawn:GetAddress() end) == monumentPawnAddr then
-        local menuOpen = anyInViewport("SaveMenu_C") or anyInViewport("SaveTeleportUI_C")
-        if menuOpen or os.time() - monumentSince < MONUMENT_STALE_S then return "not while at a Crystal Monument" end
-        monumentPawnAddr = nil
-    end
+    if pawn and atMonument(pawn) then return "not while at a Crystal Monument" end
     for _, cls in ipairs(NON_PAUSING_MENUS) do
         if anyInViewport(cls) then
             log("blocked by visible menu " .. cls)
@@ -667,48 +677,78 @@ local function quickSave()
     end)
 end
 
----------------------------------------------------------------- Blueprint hooks (title slot list, death screen)
+---------------------------------------------------------------- title slot, finished loads, death screen
 
--- TitleScreenUI_C:SaveSlotFocused(Index) fires whenever a slot is highlighted in the Play list (same 0-based index as
--- SaveSlotSelected). DieUI_C:ShowButtons runs when the death screen offers its buttons.
-local focusedSlot = nil
 local loadPending = false
-local pendingLoadedSlot = nil   -- slot whose quicksave was armed; confirmed by FS_PlayerChar_C:RestoreSuspend
+local pendingLoadedSlot = nil   -- slot whose quicksave was armed; confirmed after the next load (onLoadFinished)
+local popDuckAfterLoad = false  -- a quickload during the death animation can run before the game pushes the duck
 
-local function onSlotFocused(self, index)
-    focusedSlot = validSlot(safe(function() return index:get() end))
+-- The slot highlighted in the title's Play list: TitleScreenUI_C.FocusedSaveSlot (0-based, as SaveSlotFocused), but
+-- only while that slot's widget really has focus or the mouse, so a slot highlighted on an earlier visit or the
+-- field's starting value is never used. Returns the slot or nil and logs what it saw.
+local function titleFocusedSlot()
+    for _, ui in ipairs(FindAllOf("TitleScreenUI_C") or {}) do
+        if ui:IsValid() and safe(function() return ui:IsInViewport() end) == true then
+            local slot = validSlot(safe(function() return ui.FocusedSaveSlot end))
+            local w = slot and safe(function() return ui["SaveSlotWidget_" .. slot] end)
+            if w and w:IsValid() then
+                local shown = safe(function() return w:IsVisible() end) == true
+                local focus = safe(function() return w:HasFocusedDescendants() end) == true
+                    or safe(function() return w:HasKeyboardFocus() end) == true
+                    or safe(function() return w:IsHovered() end) == true
+                log(string.format("title: FocusedSaveSlot=%s visible=%s focused=%s", tostring(slot), tostring(shown),
+                    tostring(focus)))
+                if shown and focus then return slot end
+            else
+                log("title: FocusedSaveSlot=" .. tostring(safe(function() return ui.FocusedSaveSlot end)))
+            end
+        end
+    end
+    return nil
 end
 
-local function onSlotSelected(self, index)
-    focusedSlot = nil    -- a load started; require a fresh highlight on the next title visit
-end
-
--- FS_PlayerChar_C:RestoreSuspend runs once the game has placed the player at the suspend position (traces v6).
-local function onRestoreSuspend(self)
-    ExecuteWithDelay(2000, function() ExecuteInGameThread(rebaseBlockCounter) end)
+-- Runs a little after every finished load (the game's own, ours, Continue after death, a slot from the title).
+local function onLoadFinished()
+    local gi = getGameInstance()
+    if not gi then return end
+    -- The block counter's value now is the "not blocked" level (see isSaveBlocked).
+    rebaseBlockCounter()
+    if popDuckAfterLoad then
+        popDuckAfterLoad = false
+        popDeathDuck(gi)
+    end
+    if configNotice and getPawn() then
+        showMessage(configNotice, CONFIG_NOTICE_MS)
+        configNotice = nil
+    end
     local slot = pendingLoadedSlot
     if slot == nil then return end
-    local gi = getGameInstance()
-    if not gi or activeSlotIndex(gi) ~= slot then return end
     pendingLoadedSlot = nil
-    ExecuteWithDelay(1500, function()
-        ExecuteInGameThread(function() showMessage(string.format("Quicksave loaded - Slot %d", slot + 1)) end)
-    end)
+    local isSuspend = safe(function() return gi.ActiveSaveSlot.IsSuspendSave end)
+    log(string.format("load finished: slot %s, IsSuspendSave=%s (quicksave armed for slot %d)",
+        tostring(activeSlotIndex(gi)), tostring(isSuspend), slot))
+    if activeSlotIndex(gi) == slot and isSuspend == true then
+        ExecuteWithDelay(1500, function()
+            ExecuteInGameThread(function() showMessage(string.format("Quicksave loaded - Slot %d", slot + 1)) end)
+        end)
+    end
 end
 
--- FS_PlayerChar_C:RestoreToSavePoint runs when any load (game's or ours) has finished. After a death, pop the duck once
--- more: a quickload in the first second of the death animation runs before the game pushes it.
-local function onRestoreToSavePoint(self)
-    -- Let the load settle, then take the block counter's value as the "not blocked" level (see isSaveBlocked).
-    ExecuteWithDelay(2000, function() ExecuteInGameThread(rebaseBlockCounter) end)
-    local diedBefore = dyingPawnAddr ~= nil
-    dyingPawnAddr = nil   -- a new pawn may reuse the old one's address
-    local gi = getGameInstance()
-    if gi and diedBefore then popDeathDuck(gi) end
+-- PlayerController:ClientRestart is native and runs when the controller takes over the new pawn, once the level of a
+-- load is up. Unlike a Blueprint hook it costs nothing when other functions run.
+local LOAD_HOOK = "/Script/Engine.PlayerController:ClientRestart"
+local LOAD_SETTLE_MS = 2000
+
+local function onClientRestart()
+    ExecuteWithDelay(LOAD_SETTLE_MS, function() ExecuteInGameThread(onLoadFinished) end)
 end
 
-local function onDeathButtons(self)
-    if loadPending then return end
+-- The death screen (DieUI_C) is created when it appears; its buttons follow a little later.
+local DEATH_SCREEN_CLASS = "/Game/UI/Menus/DieUI.DieUI_C"
+local DEATH_HINT_DELAY_MS = 2500
+
+local function showDeathHint()
+    if loadPending or not onDeathScreen() then return end
     local gi = getGameInstance()
     local slot = gi and activeSlotIndex(gi)
     if slot and loadableQuickSave(slot) then
@@ -716,39 +756,16 @@ local function onDeathButtons(self)
     end
 end
 
--- These classes are loaded on demand and may be reloaded later, so re-check every 2 s and hook each new
--- UFunction object once (a partial failure cannot stack duplicate hooks).
-local BP_HOOKS = {
-    { path = "/Game/UI/Title/TitleScreenUI.TitleScreenUI_C:SaveSlotFocused", fn = onSlotFocused },
-    { path = "/Game/UI/Title/TitleScreenUI.TitleScreenUI_C:SaveSlotSelected", fn = onSlotSelected },
-    { path = "/Game/UI/Menus/DieUI.DieUI_C:ShowButtons", fn = onDeathButtons },
-    { path = "/Game/Player/FS_PlayerChar.FS_PlayerChar_C:RestoreSuspend", fn = onRestoreSuspend },
-    { path = "/Game/Player/FS_PlayerChar.FS_PlayerChar_C:OpenSaveMenu", fn = onOpenSaveMenu },
-    { path = "/Game/Player/FS_PlayerChar.FS_PlayerChar_C:ClosedSaveMenu", fn = onClosedSaveMenu },
-    { path = "/Game/Player/FS_PlayerChar.FS_PlayerChar_C:DeathAnim", fn = onDeathAnim },
-    { path = "/Game/Player/FS_PlayerChar.FS_PlayerChar_C:RestoreToSavePoint", fn = onRestoreToSavePoint },
-}
-
-local function maintainHooks()
-    ExecuteInGameThread(function()
-        if configNotice and (onTitleScreen() or getPawn()) then
-            showMessage(configNotice, CONFIG_NOTICE_MS)
-            configNotice = nil
-        end
-        for _, h in ipairs(BP_HOOKS) do
-            local f = StaticFindObject(h.path)
-            local addr = f and f:IsValid() and safe(function() return f:GetAddress() end)
-            if addr and addr ~= h.addr then
-                h.addr = addr
-                if h.fn == onSlotFocused then focusedSlot = nil end
-                if not pcall(RegisterHook, h.path, h.fn) and not h.failureLogged then
-                    h.failureLogged = true
-                    log("could not hook " .. h.path)
-                end
-            end
-        end
+local function registerTriggers()
+    if pcall(RegisterHook, LOAD_HOOK, onClientRestart) then
+        log("load trigger: " .. LOAD_HOOK)
+    else
+        log("could not hook " .. LOAD_HOOK .. "; no boss arena fix and no 'Quicksave loaded' message")
+    end
+    local ok = pcall(NotifyOnNewObject, DEATH_SCREEN_CLASS, function()
+        ExecuteWithDelay(DEATH_HINT_DELAY_MS, function() ExecuteInGameThread(showDeathHint) end)
     end)
-    ExecuteWithDelay(2000, maintainHooks)
+    if not ok then log("could not watch for " .. DEATH_SCREEN_CLASS .. "; no death screen hint") end
 end
 
 ---------------------------------------------------------------- quickload (F9 by default)
@@ -756,7 +773,7 @@ end
 local confirmToken = nil
 
 local function quickLoadOnTitle(gi)
-    local slot = focusedSlot
+    local slot = titleFocusedSlot()
     if not slot then
         showMessage("Choose Play and highlight a slot, then press " .. LOAD_KEY)
         return
@@ -828,7 +845,10 @@ local function quickLoadInGame(gi)
         dead and " (death screen)" or dying and " (death animation)" or ""))
     pendingLoadedSlot = slot
     -- Like the game's own Continue, remove the death duck before reloading.
-    if dead or dying then popDeathDuck(gi) end
+    if dead or dying then
+        popDeathDuck(gi)
+        popDuckAfterLoad = true
+    end
     -- The same two calls the title screen makes when a slot is selected (observed with a logging probe):
     --   FS_GameInstance_C:ForceLoadNewSlot(false, 0)  loads the active slot from disk (suspend files preferred) and
     --                                                 makes it the active save;
@@ -881,7 +901,7 @@ local function bindHotkey(hotkey, fn)
 end
 bindHotkey(HOTKEYS.QuickSave, quickSave)
 bindHotkey(HOTKEYS.QuickLoad, quickLoad)
-maintainHooks()
+registerTriggers()
 
 -- Release builds add VERSION.txt next to Scripts/.
 local function readVersion()

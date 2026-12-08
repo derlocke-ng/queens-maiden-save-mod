@@ -14,7 +14,7 @@
 --                      selecting the slot then loads it.
 --
 -- No Blueprint hooks (since 1.2.0): once any mod hooks a Blueprint function, UE4SS runs extra code after every
--- Blueprint call in the game (LuaMod.cpp script_hook), which costs frame rate on slower PCs. The mod reads the game's
+-- Blueprint call in the game (LuaMod.cpp script_hook), which cost frame rate on some PCs. The mod reads the game's
 -- own fields when a key is pressed instead, and uses two cheaper triggers: a hook on the native
 -- PlayerController:ClientRestart (runs once a load has finished) and NotifyOnNewObject for the death screen.
 --

@@ -163,8 +163,8 @@ Quicksave files stay in your save folder until you delete them, and are harmless
 - **No message on screen.** Every message is also written to `ue4ss/UE4SS.log`, in lines starting with
   `[QDQuickSave]`.
 - **The game runs slower or stutters with mods.** With UE4SS, once any mod hooks one of the game's Blueprint
-  functions, UE4SS does extra work after every Blueprint call in the game, which can lower the frame rate on
-  slower PCs. QDQuickSave 1.2.0 and newer has no such hooks. If it still stutters, try removing other mods
+  functions, UE4SS does extra work after every Blueprint call in the game, which lowered the frame rate on
+  some systems, even a fast gaming PC. QDQuickSave 1.2.0 and newer has no such hooks. If it still stutters, try removing other mods
   one at a time.
 - **It stopped working after a game update.** Install the newest release. If that does not help, please
   [open an issue](https://github.com/derlocke-ng/queens-maiden-save-mod/issues) and attach `ue4ss/UE4SS.log`.

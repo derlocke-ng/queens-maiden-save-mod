@@ -18,6 +18,10 @@ Both keys can be changed.
 
 > Unofficial fan mod. Not made or supported by Freshly Baked Games.
 
+> [!NOTE]
+> Made with the help of AI (Anthropic's Claude, GitHub Copilot) and tested before every release.
+> Mistakes can still happen: please [tell us](https://github.com/derlocke-ng/queens-maiden-save-mod/issues).
+
 **Contents:** [Install](#install) · [How to use](#how-to-use) · [Change the hotkeys](#change-the-hotkeys) ·
 [What a quicksave restores](#what-a-quicksave-restores) · [Update](#update) · [Uninstall](#uninstall) ·
 [Troubleshooting](#troubleshooting) · [Safety](#safety) · [For developers](#for-developers)
